@@ -22,15 +22,22 @@ export function useAccessibility(keys) {
   }
 
   function carregarPreferencias() {
-    if (localStorage.getItem(storageKeys.tema) !== 'escuro') {
-      document.body.classList.add('tema-claro')
-    }
-    if (localStorage.getItem(storageKeys.altoContraste) === 'true') {
-      document.body.classList.add('alto-contraste')
-    }
-    if (localStorage.getItem(storageKeys.reduzirMovimento) === 'true') {
-      document.body.classList.add('reduzir-movimento')
-    }
+    // Sincroniza nos dois sentidos: a preferência salva manda, mesmo que
+    // uma tela anterior tenha deixado a classe oposta no body. Sem o
+    // segundo argumento do toggle, trocar de tela na SPA perdia o tema
+    // claro, o alto contraste e o reduzir movimento.
+    document.body.classList.toggle(
+      'tema-claro',
+      localStorage.getItem(storageKeys.tema) !== 'escuro'
+    )
+    document.body.classList.toggle(
+      'alto-contraste',
+      localStorage.getItem(storageKeys.altoContraste) === 'true'
+    )
+    document.body.classList.toggle(
+      'reduzir-movimento',
+      localStorage.getItem(storageKeys.reduzirMovimento) === 'true'
+    )
   }
 
   function toggleTema() {
@@ -49,8 +56,9 @@ export function useAccessibility(keys) {
     localStorage.setItem(storageKeys.reduzirMovimento, document.body.classList.contains('reduzir-movimento'))
   }
 
-  // Limpa as classes do body quando o componente que chamou isso for desmontado
-  // (evita "vazar" tema-claro/alto-contraste para outra view na SPA).
+  // Mantida só por compatibilidade. As telas não chamam mais isto ao
+  // desmontar: a preferência é do aluno, não da tela, e limpar aqui fazia
+  // o tema sumir ao navegar para Ranking, Desafio, Mentor e outras views.
   function limparClasses() {
     document.body.classList.remove('tema-claro', 'alto-contraste', 'reduzir-movimento')
   }
