@@ -62,6 +62,12 @@ const routes = [
     alias: '/paciente-vivo',
     name: 'paciente-vivo',
     component: () => import('../views/PacienteVivoView.vue')
+  },
+  {
+    // Link digitado errado, favorito antigo ou URL truncada caíam numa
+    // página em branco. Qualquer caminho desconhecido volta ao painel.
+    path: '/:pathMatch(.*)*',
+    redirect: '/dashboard.html'
   }
 ]
 
