@@ -135,6 +135,15 @@ function limparAlertas() {
   alertaSucesso.value = ''
 }
 
+// Depois de emitir ou reenviar, lembra de olhar spam e lixo eletrônico.
+// Se o backend disser que o e-mail falhou, a mensagem dele já explica e
+// não faz sentido mandar procurar na caixa de entrada.
+function mensagemComAvisoEmail(data, padrao) {
+  const mensagem = data.mensagem || padrao
+  if (data.email_enviado === false) return mensagem
+  return mensagem + ' Confira também as pastas de spam e lixo eletrônico. Se o e-mail estiver lá, marque como não é spam para receber os próximos na caixa de entrada.'
+}
+
 async function consultarStatus() {
   const curso = form.value.curso.trim()
   if (!curso) {
@@ -181,7 +190,7 @@ async function emitirCertificado() {
       return
     }
     status.value = data
-    alertaSucesso.value = data.mensagem || 'Certificado emitido com sucesso.'
+    alertaSucesso.value = mensagemComAvisoEmail(data, 'Certificado emitido com sucesso.')
   } catch (err) {
     alertaErro.value = (err && err.message) || 'Falha de conexão.'
   } finally {
@@ -204,7 +213,7 @@ async function reenviarCertificado() {
       if (!tratarPossivelSessaoExpirada(data.mensagem)) alertaErro.value = data.mensagem || 'Erro ao reenviar certificado.'
       return
     }
-    alertaSucesso.value = data.mensagem || 'Certificado reenviado com sucesso.'
+    alertaSucesso.value = mensagemComAvisoEmail(data, 'Certificado reenviado com sucesso.')
   } catch (err) {
     alertaErro.value = (err && err.message) || 'Falha de conexão.'
   } finally {
