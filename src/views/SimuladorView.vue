@@ -343,7 +343,8 @@ Mínimo: 50 caracteres | Máximo: 5000 caracteres"></textarea>
 import { onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useAccessibility } from '../composables/useAccessibility'
 import { juntarSemDuplicar, montarTextoDaSessao } from '../composables/useTranscricao'
-import { estaAutenticado, getToken, getEmailExibicao } from '../composables/useAuth'
+import { estaAutenticado, getToken, getEmailExibicao, limparSessao, pareceErroDeSessao } from '../composables/useAuth'
+import { callApi, TIMEOUT_IA_MS } from '../composables/useApi'
 import Icone from '../components/Icone.vue'
 import LoginModal from '../components/LoginModal.vue'
 import AvatarPaciente from '../components/AvatarPaciente.vue'
@@ -371,7 +372,6 @@ function toggleAltoContraste() { _toggleAltoContraste(); lerPrefs() }
 function toggleReduzirMovimento() { _toggleReduzirMovimento(); lerPrefs() }
 
 // ── CONFIGURAÇÃO ────────────────────────────────────────────────────
-const APPS_SCRIPT_URL = '/api'
 const MIN_CHARS = 50
 const MAX_CHARS = 5000
 
@@ -477,25 +477,37 @@ function sanitize(str) {
 // appscript/autenticacao.gs). SYSTEM.operator guarda o e-mail só para exibição
 // (saudação, chaves de localStorage por aluno) — toda chamada ao backend usa
 // o token, nunca este campo, para provar de quem são os dados pedidos.
+let aulaCarregada = false
+
 function aoLogarSimulador({ email }) {
   SYSTEM.operator = email
   mostrarLoginModal.value = false
+  // Relogin no meio da aula (sessão que venceu enquanto o aluno escrevia):
+  // a aula já está na tela e o texto continua lá. Recarregar apagaria o
+  // trabalho dele, então só avisa que já pode enviar de novo.
+  if (aulaCarregada) {
+    showAlert('Sessão renovada. Seu texto foi mantido, pode enviar novamente.')
+    return
+  }
   document.getElementById('gateLoading').style.display = 'grid'
   carregarDadosAula()
+}
+
+// Sessão que venceu no meio do caminho: limpa o token morto e pede login
+// por cima da tela, sem tocar no texto digitado nem na conversa.
+function pedirRelogin() {
+  limparSessao()
+  mostrarLoginModal.value = true
 }
 
 // ── CARREGAR DADOS DA AULA VIA FETCH ───────────────────────────────
 async function carregarDadosAula() {
   try {
-    const res = await fetch(APPS_SCRIPT_URL, {
-      method: 'POST',
-      body: JSON.stringify({
-        action: 'base_aula',
-        curso: SYSTEM.protocol,
-        aula: SYSTEM.module
+    const data = await callApi({
+      action: 'base_aula',
+      curso: SYSTEM.protocol,
+      aula: SYSTEM.module
       })
-    })
-    const data = await res.json()
     if (data.erro) throw new Error(data.mensagem)
 
     SYSTEM.threshold = Number(data.nota_minima || 7)
@@ -509,6 +521,7 @@ async function carregarDadosAula() {
       loading.style.display = 'none'
       const shell = document.getElementById('appShell')
       shell.style.display = 'block'
+      aulaCarregada = true
       setInitialUI()
 
       document.querySelectorAll('.hero, .status-grid, .card').forEach(el => {
@@ -553,11 +566,7 @@ async function carregarDesafioSemanal() {
   initBtn.disabled = true
   initBtn.textContent = 'Carregando o desafio da semana...'
   try {
-    const res = await fetch(APPS_SCRIPT_URL, {
-      method: 'POST',
-      body: JSON.stringify({ action: 'desafio_semanal', curso: SYSTEM.protocol })
-    })
-    const data = await res.json()
+    const data = await callApi({ action: 'desafio_semanal', curso: SYSTEM.protocol })
     if (!data || data.erro || !data.perfil) throw new Error('desafio indisponível')
     perfilSemanal = {
       nome: data.perfil,
@@ -669,7 +678,15 @@ function handleResult(data, autoavaliacao) {
   document.getElementById('submitBtn').textContent = 'Enviar resposta'
   document.getElementById('clinicalInput').disabled = false
 
-  if (!data || data.erro) { showAlert((data && data.mensagem) || 'Erro no processamento.'); return }
+  if (!data || data.erro) {
+    if (data && pareceErroDeSessao(data.mensagem)) {
+      showAlert('Sua sessão expirou. Faça login novamente para enviar, seu texto foi mantido.')
+      pedirRelogin()
+      return
+    }
+    showAlert((data && data.mensagem) || 'Erro no processamento.')
+    return
+  }
 
   const approved = !!data.aprovado
   document.getElementById('scoreCard').className = 'score-card ' + (approved ? 'approved' : 'rejected')
@@ -787,14 +804,10 @@ async function perguntarTutor() {
   hideAlert()
 
   try {
-    const res = await fetch(APPS_SCRIPT_URL, {
-      method: 'POST',
-      body: JSON.stringify({
-        action: 'tutor',
-        dados: { token: getToken(), curso: SYSTEM.protocol, aula: SYSTEM.module, pergunta }
-      })
-    })
-    const data = await res.json()
+    const data = await callApi({
+      action: 'tutor',
+      dados: { token: getToken(), curso: SYSTEM.protocol, aula: SYSTEM.module, pergunta }
+      }, { timeoutMs: TIMEOUT_IA_MS })
     btn.disabled = false; btn.textContent = 'Perguntar ao tutor'
     document.getElementById('tutorLoading').style.display = 'none'
     if (!data || data.erro) { showAlert((data && data.mensagem) || 'Erro ao consultar o tutor.'); return }
@@ -811,16 +824,12 @@ async function perguntarTutor() {
 // ── HISTÓRICO DE TENTATIVAS ──────────────────────────────────────
 async function carregarHistorico() {
   try {
-    const res = await fetch(APPS_SCRIPT_URL, {
-      method: 'POST',
-      body: JSON.stringify({
-        action: 'historico',
-        token: getToken(),
-        curso: SYSTEM.protocol,
-        aula: SYSTEM.module
+    const historico = await callApi({
+      action: 'historico',
+      token: getToken(),
+      curso: SYSTEM.protocol,
+      aula: SYSTEM.module
       })
-    })
-    const historico = await res.json()
 
     if (!Array.isArray(historico) || historico.length <= 1) {
       return
@@ -891,15 +900,11 @@ async function carregarContraste() {
   const body = document.getElementById('contrasteBody')
   body.innerHTML = '<div class="contraste-aviso">Buscando sua tentativa anterior...</div>'
   try {
-    const res = await fetch(APPS_SCRIPT_URL, {
-      method: 'POST',
-      body: JSON.stringify({
-        action: 'tentativa_anterior',
-        token: getToken(), curso: SYSTEM.protocol, aula: SYSTEM.module,
-        excluir_id: ultimoResultado && ultimoResultado.id_avaliacao ? ultimoResultado.id_avaliacao : ''
+    const data = await callApi({
+      action: 'tentativa_anterior',
+      token: getToken(), curso: SYSTEM.protocol, aula: SYSTEM.module,
+      excluir_id: ultimoResultado && ultimoResultado.id_avaliacao ? ultimoResultado.id_avaliacao : ''
       })
-    })
-    const data = await res.json()
     const ant = data && data.anterior
     if (!ant) {
       body.innerHTML = '<div class="contraste-aviso">Esta é sua primeira tentativa nesta aula. '
@@ -1030,11 +1035,11 @@ function initSpeech() {
 
   recognition.onerror = function (event) {
     if (event.error === 'no-speech') return
-    if (event.error === 'not-allowed') {
-      document.getElementById('audioStatus').textContent = 'Permissão de microfone negada.'
-      pararGravacao(); return
+    if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+      pararGravacao('Permissão de microfone negada. Libere o microfone no navegador ou digite sua resposta.')
+      return
     }
-    pararGravacao()
+    pararGravacao('O microfone parou de responder. Toque de novo para tentar ou digite sua resposta.')
   }
 
   recognition.onend = function () {
@@ -1064,12 +1069,14 @@ function toggleGravacao() {
 function iniciarGravacao() {
   if (!recognition) return
   recognition.lang = document.getElementById('audioLang').value
-  textoConsolidado = ''
+  // O que já está digitado vira a base da transcrição. Zerar aqui apagava
+  // a resposta escrita ao ligar o microfone, e também ao pausar e retomar.
+  textoConsolidado = document.getElementById('clinicalInput').value.trim()
   textoSessao = ''
   try { recognition.start() } catch (e) {}
 }
 
-function pararGravacao() {
+function pararGravacao(mensagemErro) {
   if (!recognition) return
   gravando = false
   clearTimeout(restartTimeoutId)
@@ -1077,6 +1084,13 @@ function pararGravacao() {
   const btn = document.getElementById('micBtn')
   btn.classList.remove('recording'); btn.innerHTML = SVG_MICROFONE
   const statusEl = document.getElementById('audioStatus')
+  // Erro de microfone fica na tela. Sem isto, o texto padrão abaixo
+  // sobrescrevia o aviso na mesma hora e o aluno não via o que houve.
+  if (mensagemErro) {
+    statusEl.textContent = mensagemErro
+    statusEl.className = 'audio-status'
+    return
+  }
   const texto = document.getElementById('clinicalInput').value.trim()
   if (texto.length > 0) {
     statusEl.textContent = 'Transcrição concluída — revise o texto antes de enviar'
@@ -1155,11 +1169,7 @@ async function confirmarSupervisor() {
   const autoav = supervisorRespostas
   pendingPayload = null
   try {
-    const res = await fetch(APPS_SCRIPT_URL, {
-      method: 'POST',
-      body: JSON.stringify({ action: 'avaliar', dados: payload })
-    })
-    const data = await res.json()
+    const data = await callApi({ action: 'avaliar', dados: payload }, { timeoutMs: TIMEOUT_IA_MS })
     handleResult(data, autoav)
   } catch (err) {
     handleError(err)
@@ -1263,23 +1273,14 @@ async function enviarMensagemChat() {
   typing.classList.add('visible')
   document.getElementById('chatMessages').scrollTop = 99999
   try {
-    const res = await fetch(APPS_SCRIPT_URL, {
-      method: 'POST',
-      body: JSON.stringify({
-        action: 'conversar',
-        perfil: activeProfile.name,
-        historico: chatHistorico.slice(-10),
-        curso: SYSTEM.protocol,
-        aula: SYSTEM.module,
-        mensagem: mensagem
-      })
-    })
-
-    if (!res.ok) {
-      throw new Error('Servidor retornou ' + res.status)
-    }
-
-    const data = await res.json()
+    const data = await callApi({
+      action: 'conversar',
+      perfil: activeProfile.name,
+      historico: chatHistorico.slice(-10),
+      curso: SYSTEM.protocol,
+      aula: SYSTEM.module,
+      mensagem: mensagem
+      }, { timeoutMs: TIMEOUT_IA_MS })
     typing.classList.remove('visible')
 
     if (data.erro) {
@@ -1345,18 +1346,14 @@ async function carregarReplay() {
   if (!resposta) { body.innerHTML = '<div class="replay-loading">Resposta não disponível.</div>'; return }
   body.innerHTML = '<div class="replay-loading">Gerando análise...</div>'
   try {
-    const res = await fetch(APPS_SCRIPT_URL, {
-      method: 'POST',
-      body: JSON.stringify({
-        action: 'replay', resposta: resposta,
-        fortes: document.getElementById('positiveAnalysis').textContent,
-        atencao: document.getElementById('negativeAnalysis').textContent,
-        prescricao: document.getElementById('prescriptionAnalysis').textContent,
-        perfil: activeProfile ? activeProfile.name : '',
-        curso: SYSTEM.protocol, aula: SYSTEM.module
-      })
-    })
-    const data = await res.json()
+    const data = await callApi({
+      action: 'replay', resposta: resposta,
+      fortes: document.getElementById('positiveAnalysis').textContent,
+      atencao: document.getElementById('negativeAnalysis').textContent,
+      prescricao: document.getElementById('prescriptionAnalysis').textContent,
+      perfil: activeProfile ? activeProfile.name : '',
+      curso: SYSTEM.protocol, aula: SYSTEM.module
+      }, { timeoutMs: TIMEOUT_IA_MS })
     if (data.erro) { body.innerHTML = '<div class="replay-loading">Não foi possível gerar o replay.</div>'; return }
     renderReplay(data, body)
   } catch (err) { body.innerHTML = '<div class="replay-loading">Erro ao gerar replay.</div>' }
@@ -1403,15 +1400,11 @@ async function carregarComparacao() {
   const body = document.getElementById('comparacaoBody')
   body.innerHTML = '<div class="comp-aviso">Buscando exemplos...</div>'
   try {
-    const res = await fetch(APPS_SCRIPT_URL, {
-      method: 'POST',
-      body: JSON.stringify({
-        action: 'comparacao_anonima',
-        curso: SYSTEM.protocol, aula: SYSTEM.module,
-        perfil: activeProfile ? activeProfile.name : '', token: getToken()
+    const data = await callApi({
+      action: 'comparacao_anonima',
+      curso: SYSTEM.protocol, aula: SYSTEM.module,
+      perfil: activeProfile ? activeProfile.name : '', token: getToken()
       })
-    })
-    const data = await res.json()
     if (!data.exemplos || data.exemplos.length === 0) {
       body.innerHTML = '<div class="comp-aviso">Ainda não há outros alunos aprovados nesta aula. Volte depois!</div>'
       return
@@ -1446,11 +1439,7 @@ async function salvarDiario() {
   if (!texto) { status.textContent = 'Escreva algo antes de salvar.'; status.className = 'diario-status erro'; return }
   btn.disabled = true; status.textContent = 'Salvando...'; status.className = 'diario-status'
   try {
-    const res = await fetch(APPS_SCRIPT_URL, {
-      method: 'POST',
-      body: JSON.stringify({ action: 'salvar_diario', token: getToken(), curso: SYSTEM.protocol, aula: SYSTEM.module, reflexao: texto })
-    })
-    const data = await res.json()
+    const data = await callApi({ action: 'salvar_diario', token: getToken(), curso: SYSTEM.protocol, aula: SYSTEM.module, reflexao: texto })
     if (data.sucesso) {
       status.textContent = 'Reflexão salva.'; status.className = 'diario-status ok'
       document.getElementById('diarioInput').value = ''
@@ -1467,11 +1456,7 @@ async function analisarDiario() {
   btn.disabled = true; btn.textContent = 'Analisando...'
   box.classList.remove('visible')
   try {
-    const res = await fetch(APPS_SCRIPT_URL, {
-      method: 'POST',
-      body: JSON.stringify({ action: 'analise_diario', token: getToken(), curso: SYSTEM.protocol })
-    })
-    const data = await res.json()
+    const data = await callApi({ action: 'analise_diario', token: getToken(), curso: SYSTEM.protocol }, { timeoutMs: TIMEOUT_IA_MS })
     txt.textContent = data.analise || 'Sem análise disponível.'
     box.classList.add('visible')
   } catch (err) { txt.textContent = 'Erro ao gerar análise.'; box.classList.add('visible') }
@@ -1481,11 +1466,7 @@ async function analisarDiario() {
 async function carregarEntradasDiario() {
   const container = document.getElementById('diarioEntradas')
   try {
-    const res = await fetch(APPS_SCRIPT_URL, {
-      method: 'POST',
-      body: JSON.stringify({ action: 'buscar_diario', token: getToken(), curso: SYSTEM.protocol, aula: SYSTEM.module })
-    })
-    const data = await res.json()
+    const data = await callApi({ action: 'buscar_diario', token: getToken(), curso: SYSTEM.protocol, aula: SYSTEM.module })
     if (!data.entradas || data.entradas.length === 0) { container.classList.remove('visible'); return }
     container.innerHTML = '<div style="font-size:10px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--text-faint);margin-bottom:4px;">Entradas anteriores</div>'
     data.entradas.forEach(function (e) {
@@ -1514,11 +1495,7 @@ async function gerarDesafio(nivel) {
   document.getElementById('desafioBtn').disabled = true
   document.getElementById('desafioBtn').textContent = 'Gerando...'
   try {
-    const res = await fetch(APPS_SCRIPT_URL, {
-      method: 'POST',
-      body: JSON.stringify({ action: 'gerar_desafio', curso: SYSTEM.protocol, aula: SYSTEM.module, nivel: nivel })
-    })
-    const data = await res.json()
+    const data = await callApi({ action: 'gerar_desafio', curso: SYSTEM.protocol, aula: SYSTEM.module, nivel: nivel }, { timeoutMs: TIMEOUT_IA_MS })
     if (data.erro) { showAlert('Erro ao gerar desafio.'); return }
     modoDesafio = true; notaMinimaDesafio = data.nota_minima_desafio || 8; perfilDesafio = data
     activeProfile = {
@@ -1676,17 +1653,13 @@ async function carregarBoasVindas() {
   }
 
   try {
-    const res = await fetch(APPS_SCRIPT_URL, {
-      method: 'POST',
-      body: JSON.stringify({
-        action: 'boas_vindas',
-        token: getToken(),
-        curso: SYSTEM.protocol,
-        aula: SYSTEM.module,
-        nome: nomeExibir
-      })
-    })
-    const data = await res.json()
+    const data = await callApi({
+      action: 'boas_vindas',
+      token: getToken(),
+      curso: SYSTEM.protocol,
+      aula: SYSTEM.module,
+      nome: nomeExibir
+      }, { timeoutMs: TIMEOUT_IA_MS })
     if (data && data.mensagem && data.mensagem.length > 10) {
       document.getElementById('boasVindasTexto').textContent = data.mensagem
     }
@@ -1823,19 +1796,15 @@ function imprimirProntuario() {
 async function gerarProntuarioAposSessao(resultado) {
   try {
     const historico = chatHistorico.length > 0 ? chatHistorico : []
-    const res = await fetch(APPS_SCRIPT_URL, {
-      method: 'POST',
-      body: JSON.stringify({
-        action: 'prontuario',
-        token: getToken(),
-        curso: SYSTEM.protocol,
-        aula: SYSTEM.module,
-        historico: historico,
-        perfil: activeProfile ? activeProfile.name : '',
-        resultado: resultado
-      })
-    })
-    prontuarioDados = await res.json()
+    prontuarioDados = await callApi({
+      action: 'prontuario',
+      token: getToken(),
+      curso: SYSTEM.protocol,
+      aula: SYSTEM.module,
+      historico: historico,
+      perfil: activeProfile ? activeProfile.name : '',
+      resultado: resultado
+      }, { timeoutMs: TIMEOUT_IA_MS })
     document.getElementById('prontuarioBtn').classList.add('visible')
   } catch (e) { /* silencioso */ }
 }

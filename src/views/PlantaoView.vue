@@ -321,9 +321,21 @@ function pillClasse(nota) {
 }
 
 // ── Login ───────────────────────────────────────────────────────────
+let reloginNoMeioDoCaso = false
+
 function aoLogar() {
   logado.value = true
   carregarHistorico()
+  // Relogin depois de a sessão vencer no meio de um caso: volta ao mesmo
+  // caso, com a resposta mantida e o relógio retomado de onde parou, com
+  // pelo menos um minuto para conseguir reenviar.
+  if (reloginNoMeioDoCaso) {
+    reloginNoMeioDoCaso = false
+    erro.value = ''
+    iniciarCronometro(Math.max(segundosRestantes.value, 60))
+    nextTick(() => respostaRef.value && respostaRef.value.focus())
+    return
+  }
   // O modal interrompeu um "Iniciar plantão": retoma de onde parou, em vez de
   // devolver o aluno à tela inicial para clicar de novo.
   if (inicioPendente.value) {
@@ -412,6 +424,17 @@ async function enviarCaso(expirou) {
     if (data.erro) throw new Error(data.mensagem)
     ultimo.value = data
   } catch (e) {
+    if (pareceErroDeSessao(e && e.message)) {
+      // Sessão venceu no meio do turno: o caso não foi avaliado, então não
+      // entra como não concluído nem avança. Pausa, pede login e o aluno
+      // reenvia o mesmo caso, com a resposta ainda na tela.
+      limparSessao()
+      avaliando.value = false
+      reloginNoMeioDoCaso = true
+      logado.value = false
+      erro.value = 'Sua sessão expirou. Faça login novamente para enviar este caso, sua resposta foi mantida.'
+      return
+    }
     // Sem avaliação, o caso não some do turno: entra como não concluído.
     // O detalhe é o texto que o backend mandou — é ele que diz o que quebrou.
     ultimo.value = {

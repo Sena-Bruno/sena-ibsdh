@@ -299,8 +299,8 @@
 <script setup>
 import { ref, reactive, onMounted, onUnmounted, nextTick } from 'vue'
 import { useAccessibility } from '../composables/useAccessibility'
-import { callApi } from '../composables/useApi'
-import { estaAutenticado, getToken, getEmailExibicao, limparSessao } from '../composables/useAuth'
+import { callApi, TIMEOUT_IA_MS } from '../composables/useApi'
+import { estaAutenticado, getToken, getEmailExibicao, limparSessao, pareceErroDeSessao } from '../composables/useAuth'
 import GraficoEvolucao from '../components/GraficoEvolucao.vue'
 import Icone from '../components/Icone.vue'
 import DesempenhoPerfis from '../components/DesempenhoPerfis.vue'
@@ -331,7 +331,6 @@ function toggleReduzirMovimento() { _toggleReduzirMovimento(); lerPrefs() }
 
 const urlParams = new URLSearchParams(window.location.search)
 const CURSO = urlParams.get('curso') || 'Practitioner'
-const APPS_SCRIPT_URL = '/api'
 const CALLMEBOT_NUMBER = '34631001117'
 
 let MODULOS = []
@@ -503,12 +502,25 @@ function solicitarNotificacoes() {
 }
 
 async function verificarAcesso() {
-  const res = await fetch(APPS_SCRIPT_URL, {
-    method: 'POST',
-    body: JSON.stringify({ action: 'verificar_acesso', token: getToken(), curso: CURSO })
-  })
-  if (!res.ok) throw new Error('Servidor indisponível')
-  return await res.json()
+  return await callApi({ action: 'verificar_acesso', token: getToken(), curso: CURSO })
+}
+
+// Falha de rede ou do servidor ao abrir o painel: a sessão continua válida
+// e guardada, então nada de obrigar o aluno a pedir outro código por
+// e-mail. Mostra o erro no loader com um botão para tentar de novo.
+function mostrarErroConexao(mensagem) {
+  mostrarLoader()
+  document.querySelector('.loader-logo').style.display = 'none'
+  const texto = document.querySelector('.loader-text')
+  texto.textContent = mensagem
+  if (!document.getElementById('btnTentarNovamente')) {
+    const btn = document.createElement('button')
+    btn.id = 'btnTentarNovamente'
+    btn.textContent = 'Tentar novamente'
+    btn.style.cssText = 'margin-top:16px;padding:10px 22px;border-radius:10px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-weight:700;cursor:pointer;'
+    btn.addEventListener('click', () => location.reload())
+    texto.after(btn)
+  }
 }
 
 function mostrarModal() {
@@ -570,11 +582,10 @@ async function gerarRelatorio() {
   overlay.style.display = 'grid'
   conteudo.innerHTML = '<div style="text-align:center;padding:48px;color:var(--text-faint);">A IA está analisando sua evolução clínica...</div>'
   try {
-    const res = await fetch(APPS_SCRIPT_URL, {
-      method: 'POST',
-      body: JSON.stringify({ action: 'relatorio_evolucao', token: getToken(), curso: CURSO })
-    })
-    const data = await res.json()
+    const data = await callApi(
+      { action: 'relatorio_evolucao', token: getToken(), curso: CURSO },
+      { timeoutMs: TIMEOUT_IA_MS }
+    )
     if (data.insuficiente) {
       conteudo.innerHTML = '<div style="padding:24px;text-align:center;color:var(--text-soft);">' + esc(data.mensagem) + '</div>'
       return
@@ -747,11 +758,10 @@ async function buscarPosicaoRanking() {
 
 async function carregarProgresso() {
   try {
-    const [resEst, resProg] = await Promise.all([
-      fetch(APPS_SCRIPT_URL, { method: 'POST', body: JSON.stringify({ action: 'estrutura_curso', curso: CURSO }) }),
-      fetch(APPS_SCRIPT_URL, { method: 'POST', body: JSON.stringify({ action: 'progresso', token: getToken(), curso: CURSO }) })
+    const [estrutura, novoProgresso] = await Promise.all([
+      callApi({ action: 'estrutura_curso', curso: CURSO }),
+      callApi({ action: 'progresso', token: getToken(), curso: CURSO })
     ])
-    const estrutura = await resEst.json()
     if (!montado) return
     if (estrutura && !estrutura.erro && estrutura.modulos) {
       MODULOS = estrutura.modulos
@@ -759,7 +769,7 @@ async function carregarProgresso() {
       TITULOS = {}
       MODULOS.forEach(mod => mod.aulas.forEach(a => TITULOS[a.aula] = a.titulo))
     }
-    progresso = await resProg.json() || {}
+    progresso = novoProgresso || {}
     if (!montado) return
 
     ocultarLoader()
@@ -1054,11 +1064,7 @@ function mostrarToastAtualizacao(aula, nota, aprovado) {
 
 async function recarregarProgressoSilencioso() {
   try {
-    const res = await fetch(APPS_SCRIPT_URL, {
-      method: 'POST',
-      body: JSON.stringify({ action: 'progresso', token: getToken(), curso: CURSO })
-    })
-    const novoProg = await res.json()
+    const novoProg = await callApi({ action: 'progresso', token: getToken(), curso: CURSO })
     if (novoProg && !novoProg.erro) {
       progresso = novoProg
       if (MODULOS.length) renderDashboard()
@@ -1086,16 +1092,24 @@ onMounted(async () => {
       if (acesso && acesso.liberado) {
         email = salvo
         carregarProgresso()
+      } else if (acesso && acesso.erro && !pareceErroDeSessao(acesso.mensagem)) {
+        // Erro do servidor, não do aluno: mantém a sessão e oferece repetir.
+        mostrarErroConexao('Não foi possível verificar seu acesso agora. Sua sessão foi mantida.')
       } else {
+        // Sessão vencida ou curso não liberado: aí sim, login de novo.
         limparSessao()
         ocultarLoader()
         mostrarModal()
       }
     } catch (e) {
       if (!montado) return
-      limparSessao()
-      ocultarLoader()
-      mostrarModal()
+      if (pareceErroDeSessao(e && e.message)) {
+        limparSessao()
+        ocultarLoader()
+        mostrarModal()
+      } else {
+        mostrarErroConexao('Não foi possível falar com o servidor. Verifique sua conexão, sua sessão foi mantida.')
+      }
     }
   } else {
     ocultarLoader()
