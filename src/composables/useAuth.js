@@ -7,7 +7,8 @@
 // recebido por e-mail por um token assinado pelo servidor, e é esse token —
 // nunca mais um e-mail cru — que acompanha toda chamada ao backend.
 
-const APPS_SCRIPT_URL = '/api'
+import { callApi } from './useApi.js'
+
 const CHAVE_TOKEN = 'sena_token'
 const CHAVE_EMAIL = 'sena_email' // só para exibição na tela; o backend nunca confia nele
 
@@ -31,8 +32,29 @@ export function getEmailExibicao() {
   return lerStorage(CHAVE_EMAIL)
 }
 
+// O token carrega a validade dentro dele (email|exp em base64url, ver
+// emitirTokenSessao em appscript/autenticacao.gs). Ler isso aqui não prova
+// nada para o servidor, que continua conferindo a assinatura, mas permite
+// perceber a sessão vencida antes de o aluno escrever a resposta inteira e
+// só descobrir na avaliação.
+export function sessaoValidaLocalmente(token, agora = Date.now()) {
+  if (!token || typeof token !== 'string') return false
+  const corpo = token.split('.')[0]
+  if (!corpo) return false
+  try {
+    const base64 = corpo.replace(/-/g, '+').replace(/_/g, '/')
+    const decodificado = atob(base64 + '='.repeat((4 - base64.length % 4) % 4))
+    const separador = decodificado.lastIndexOf('|')
+    if (separador <= 0) return false
+    const exp = Number(decodificado.slice(separador + 1))
+    return Number.isFinite(exp) && exp > agora
+  } catch (e) {
+    return false
+  }
+}
+
 export function estaAutenticado() {
-  return !!getToken()
+  return sessaoValidaLocalmente(getToken())
 }
 
 export function limparSessao() {
@@ -40,18 +62,10 @@ export function limparSessao() {
   escreverStorage(CHAVE_EMAIL, null)
 }
 
+// Mesmo caminho das outras chamadas: callApi já tem tempo limite e traduz
+// falha de rede e demora do servidor para mensagens que o aluno entende.
 async function post(payload) {
-  let res
-  try {
-    res = await fetch(APPS_SCRIPT_URL, { method: 'POST', body: JSON.stringify(payload) })
-  } catch (e) {
-    // Aqui o fetch nem chegou a receber resposta: rede caída, proxy /api fora
-    // do ar ou requisição barrada pelo navegador (CSP). O erro cru do
-    // navegador é um "Failed to fetch" que não diz nada ao aluno.
-    throw new Error('Não foi possível falar com o servidor. Verifique sua conexão e tente novamente.')
-  }
-  if (!res.ok) throw new Error('Servidor indisponível. Tente novamente.')
-  return await res.json()
+  return await callApi(payload)
 }
 
 // `curso`, quando informado, faz o backend checar a compra ANTES de gerar e
@@ -83,6 +97,6 @@ export function pareceErroDeSessao(mensagem) {
 export function useAuth() {
   return {
     getToken, getEmailExibicao, estaAutenticado, limparSessao,
-    solicitarCodigo, confirmarCodigo, pareceErroDeSessao
+    solicitarCodigo, confirmarCodigo, pareceErroDeSessao, sessaoValidaLocalmente
   }
 }
