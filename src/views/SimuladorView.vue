@@ -355,8 +355,7 @@ const {
   carregarPreferencias,
   toggleTema: _toggleTema,
   toggleAltoContraste: _toggleAltoContraste,
-  toggleReduzirMovimento: _toggleReduzirMovimento,
-  limparClasses
+  toggleReduzirMovimento: _toggleReduzirMovimento
 } = useAccessibility({ tema: 'sena_tema', altoContraste: 'sena_alto_contraste', reduzirMovimento: 'sena_reduzir_movimento' })
 
 // Mesmo espelho reativo do Dashboard, pelo mesmo motivo (aria-pressed).
@@ -392,9 +391,17 @@ const SYSTEM = {
   operator: '',
   protocol: urlParams.get('curso') || '',
   module: urlParams.get('aula') || '',
+  // Vindo do botão Aceitar da tela do Desafio Semanal. Sem ler isto, o
+  // aluno aceitava o desafio e recebia um paciente sorteado comum.
+  desafioSemanal: urlParams.get('desafio') === 'semanal',
   threshold: 7,
   criteria: ''
 }
+
+// Perfil oficial da semana, buscado no backend ao abrir pelo desafio.
+// Não vem na URL de propósito: assim o aluno não troca o paciente da
+// semana editando o link.
+let perfilSemanal = null
 
 const PERFIS_CLINICOS = {
   'Ansioso': {
@@ -524,6 +531,7 @@ function setInitialUI() {
   document.getElementById('thresholdDisplay').textContent = SYSTEM.threshold
   document.getElementById('criteriaBox').textContent = SYSTEM.criteria
   carregarBoasVindas()
+  if (SYSTEM.desafioSemanal) carregarDesafioSemanal()
 
   document.getElementById('clinicalInput').addEventListener('input', function () {
     const count = this.value.length
@@ -540,7 +548,40 @@ function setInitialUI() {
 }
 
 // ── SIMULAÇÃO ──────────────────────────────────────────────────────
+async function carregarDesafioSemanal() {
+  const initBtn = document.getElementById('initBtn')
+  initBtn.disabled = true
+  initBtn.textContent = 'Carregando o desafio da semana...'
+  try {
+    const res = await fetch(APPS_SCRIPT_URL, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'desafio_semanal', curso: SYSTEM.protocol })
+    })
+    const data = await res.json()
+    if (!data || data.erro || !data.perfil) throw new Error('desafio indisponível')
+    perfilSemanal = {
+      nome: data.perfil,
+      descricao: data.descricao || '',
+      resistencias: Array.isArray(data.resistencias) ? data.resistencias : []
+    }
+    initBtn.disabled = false
+    initBtn.textContent = 'Começar o desafio da semana: ' + perfilSemanal.nome
+    // O modo desafio composto é outra coisa. Esconder aqui evita o aluno
+    // trocar o paciente da semana por um composto sem perceber.
+    document.getElementById('desafioBtn').style.display = 'none'
+  } catch (err) {
+    // Não sortear um paciente comum fingindo que é o desafio. O aluno fica
+    // sabendo e pode recarregar ou voltar ao painel.
+    initBtn.textContent = 'Desafio da semana indisponível'
+    showAlert('Não foi possível carregar o desafio da semana. Recarregue a página para tentar de novo.')
+  }
+}
+
 function initializeSimulation() {
+  if (SYSTEM.desafioSemanal && !perfilSemanal) {
+    showAlert('O desafio da semana ainda não carregou. Aguarde um instante ou recarregue a página.')
+    return
+  }
   try {
     const card = document.getElementById('patientCard')
     card.style.opacity = '0.3'
@@ -548,9 +589,23 @@ function initializeSimulation() {
 
     setTimeout(() => {
       const profiles = Object.keys(PERFIS_CLINICOS)
-      const selectedKey = profiles[Math.floor(Math.random() * profiles.length)]
-      const p = PERFIS_CLINICOS[selectedKey]
-      activeProfile = { name: p.nome, desc: p.descricao, resistances: p.resistencias, approach: p.abordagem_ideal, type: 'PF-0' + (profiles.indexOf(selectedKey) + 1) }
+      if (SYSTEM.desafioSemanal && perfilSemanal) {
+        // Paciente da semana: perfil oficial do backend. Descrição e
+        // resistências vêm dele. A abordagem ideal usa a ficha local do
+        // perfil quando ela existe.
+        const local = PERFIS_CLINICOS[perfilSemanal.nome]
+        activeProfile = {
+          name: perfilSemanal.nome,
+          desc: perfilSemanal.descricao || (local ? local.descricao : ''),
+          resistances: perfilSemanal.resistencias.length ? perfilSemanal.resistencias : (local ? local.resistencias : []),
+          approach: local ? local.abordagem_ideal : 'Conduza a sessão observando as resistências do perfil da semana.',
+          type: 'DESAFIO SEMANAL'
+        }
+      } else {
+        const selectedKey = profiles[Math.floor(Math.random() * profiles.length)]
+        const p = PERFIS_CLINICOS[selectedKey]
+        activeProfile = { name: p.nome, desc: p.descricao, resistances: p.resistencias, approach: p.abordagem_ideal, type: 'PF-0' + (profiles.indexOf(selectedKey) + 1) }
+      }
       pacienteAtivo.value = true
 
       document.getElementById('statusDot').classList.add('active')
@@ -1075,6 +1130,17 @@ function cancelarSupervisor() {
   document.getElementById('submitBtn').textContent = 'Enviar resposta'
   document.getElementById('clinicalInput').disabled = false
   document.getElementById('processingModule').classList.remove('visible')
+  // Modo conversa: encerrarSessaoChat desabilitou enviar e encerrar antes
+  // de abrir a autoavaliação. Sem reabilitar aqui, cancelar travava o chat
+  // e o aluno só saía recarregando, perdendo a conversa.
+  const chatSendBtn = document.getElementById('chatSendBtn')
+  if (chatSendBtn) chatSendBtn.disabled = false
+  const chatEncerrarBtn = document.getElementById('chatEncerrarBtn')
+  if (chatEncerrarBtn) {
+    chatEncerrarBtn.disabled = Math.floor(chatHistorico.length / 2) < 3
+  }
+  const chatInput = document.getElementById('chatInput')
+  if (chatInput) chatInput.focus()
 }
 
 async function confirmarSupervisor() {
@@ -1715,25 +1781,33 @@ function abrirProntuario() {
     '</div>' +
     '<div class="prontuario-body">' +
       '<div class="prontuario-titulo">Registro de Sessão Clínica</div>' +
-      '<div class="prontuario-subtitulo">' + d.data + ' às ' + d.hora + '</div>' +
+      '<div class="prontuario-subtitulo">' + escaparHtml(d.data) + ' às ' + escaparHtml(d.hora) + '</div>' +
       '<div class="prontuario-grid">' +
-        '<div class="prontuario-campo"><div class="prontuario-campo-label">Terapeuta</div><div class="prontuario-campo-valor">' + d.terapeuta + '</div></div>' +
-        '<div class="prontuario-campo"><div class="prontuario-campo-label">Paciente</div><div class="prontuario-campo-valor">' + d.paciente + '</div></div>' +
-        '<div class="prontuario-campo"><div class="prontuario-campo-label">Modalidade</div><div class="prontuario-campo-valor">' + d.modalidade + '</div></div>' +
-        '<div class="prontuario-campo"><div class="prontuario-campo-label">Tema da sessão</div><div class="prontuario-campo-valor">' + d.tema + '</div></div>' +
+        '<div class="prontuario-campo"><div class="prontuario-campo-label">Terapeuta</div><div class="prontuario-campo-valor">' + escaparHtml(d.terapeuta) + '</div></div>' +
+        '<div class="prontuario-campo"><div class="prontuario-campo-label">Paciente</div><div class="prontuario-campo-valor">' + escaparHtml(d.paciente) + '</div></div>' +
+        '<div class="prontuario-campo"><div class="prontuario-campo-label">Modalidade</div><div class="prontuario-campo-valor">' + escaparHtml(d.modalidade) + '</div></div>' +
+        '<div class="prontuario-campo"><div class="prontuario-campo-label">Tema da sessão</div><div class="prontuario-campo-valor">' + escaparHtml(d.tema) + '</div></div>' +
       '</div>' +
-      (d.transcricao ? '<div class="prontuario-secao"><div class="prontuario-secao-titulo">Transcrição da sessão</div><div class="prontuario-secao-texto">' + d.transcricao.replace(/</g, '&lt;') + '</div></div>' : '') +
-      (d.fortes ? '<div class="prontuario-secao"><div class="prontuario-secao-titulo">Pontos de competência identificados</div><div class="prontuario-secao-texto">' + d.fortes.replace(/</g, '&lt;') + '</div></div>' : '') +
-      (d.atencao ? '<div class="prontuario-secao"><div class="prontuario-secao-titulo">Pontos de atenção</div><div class="prontuario-secao-texto">' + d.atencao.replace(/</g, '&lt;') + '</div></div>' : '') +
-      (d.prescricao ? '<div class="prontuario-secao"><div class="prontuario-secao-titulo">Prescrição de desenvolvimento</div><div class="prontuario-secao-texto">' + d.prescricao.replace(/</g, '&lt;') + '</div></div>' : '') +
+      (d.transcricao ? '<div class="prontuario-secao"><div class="prontuario-secao-titulo">Transcrição da sessão</div><div class="prontuario-secao-texto">' + escaparHtml(d.transcricao) + '</div></div>' : '') +
+      (d.fortes ? '<div class="prontuario-secao"><div class="prontuario-secao-titulo">Pontos de competência identificados</div><div class="prontuario-secao-texto">' + escaparHtml(d.fortes) + '</div></div>' : '') +
+      (d.atencao ? '<div class="prontuario-secao"><div class="prontuario-secao-titulo">Pontos de atenção</div><div class="prontuario-secao-texto">' + escaparHtml(d.atencao) + '</div></div>' : '') +
+      (d.prescricao ? '<div class="prontuario-secao"><div class="prontuario-secao-titulo">Prescrição de desenvolvimento</div><div class="prontuario-secao-texto">' + escaparHtml(d.prescricao) + '</div></div>' : '') +
     '</div>' +
     '<div class="prontuario-footer">' +
-      '<div><div style="font-size:11px;color:#8f8574;margin-bottom:2px;">Nota final</div><div class="prontuario-nota-num">' + d.nota + '/10</div><span class="prontuario-resultado ' + aprovClass + '">' + d.aprovado + '</span></div>' +
+      '<div><div style="font-size:11px;color:#8f8574;margin-bottom:2px;">Nota final</div><div class="prontuario-nota-num">' + escaparHtml(d.nota) + '/10</div><span class="prontuario-resultado ' + aprovClass + '">' + escaparHtml(d.aprovado) + '</span></div>' +
       '<div class="prontuario-action-btns">' +
-        '<button class="pron-btn-fechar" onclick="fecharProntuario()">Fechar</button>' +
-        '<button class="pron-btn-imprimir" onclick="imprimirProntuario()">Imprimir / Salvar PDF</button>' +
+        '<button type="button" class="pron-btn-fechar" data-acao="fechar-prontuario">Fechar</button>' +
+        '<button type="button" class="pron-btn-imprimir" data-acao="imprimir-prontuario">Imprimir / Salvar PDF</button>' +
       '</div>' +
     '</div>'
+
+  // Ouvintes ligados no código, sem onclick inline. O CSP de produção é
+  // script-src 'self', sem unsafe-inline, então o clique inline era
+  // bloqueado e os botões ficavam mortos para o aluno.
+  modal.querySelector('[data-acao="fechar-prontuario"]')
+    ?.addEventListener('click', fecharProntuario)
+  modal.querySelector('[data-acao="imprimir-prontuario"]')
+    ?.addEventListener('click', imprimirProntuario)
 
   document.getElementById('prontuarioOverlay').classList.add('visible')
 }
@@ -1767,10 +1841,6 @@ async function gerarProntuarioAposSessao(resultado) {
 }
 
 // ── MONTAGEM ─────────────────────────────────────────────────────────
-// Funções chamadas a partir de HTML gerado dinamicamente (innerHTML) via
-// onclick="..." precisam estar acessíveis globalmente.
-window.fecharProntuario = fecharProntuario
-window.imprimirProntuario = imprimirProntuario
 
 function onChatInputInput() {
   this.style.height = 'auto'
@@ -1812,7 +1882,7 @@ onUnmounted(() => {
   scrollAnimObserver?.disconnect()
   if (gravando) pararGravacao()
   if (synth) synth.cancel()
-  limparClasses()
+  // Sem limpar as classes de tema: a preferência continua na próxima tela.
 })
 </script>
 

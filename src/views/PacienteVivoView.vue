@@ -264,7 +264,7 @@ const {
   obterHistorico,
 } = usePacienteVivo()
 
-const { carregarPreferencias, limparClasses } = useAccessibility({
+const { carregarPreferencias } = useAccessibility({
   tema: 'sena_tema',
   altoContraste: 'sena_alto_contraste',
   reduzirMovimento: 'sena_reduzir_movimento',
@@ -580,7 +580,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   if (synth) synth.cancel()
-  limparClasses()
+  // Sem limpar as classes de tema: a preferência continua na próxima tela.
 })
 </script>
 

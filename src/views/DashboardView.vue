@@ -196,7 +196,7 @@
     <div class="premium-nav" id="premium-nav">
       <div class="section-title">Explore</div>
       <div class="premium-grid">
-        <router-link to="/ranking.html" class="premium-card" id="premRanking">
+        <router-link :to="{ path: '/ranking.html', query: { curso: CURSO } }" class="premium-card" id="premRanking">
           <div class="premium-icon" style="background: rgba(134,209,108,0.1); border-color: rgba(134,209,108,0.2); color: var(--success);"><Icone nome="trofeu" :tamanho="20" /></div>
           <div>
             <div class="premium-title">Ranking</div>
@@ -204,7 +204,7 @@
           </div>
           <span class="premium-arrow">→</span>
         </router-link>
-        <router-link to="/desafio.html" class="premium-card" id="premDesafio">
+        <router-link :to="{ path: '/desafio.html', query: { curso: CURSO } }" class="premium-card" id="premDesafio">
           <div class="premium-icon" style="background: rgba(240,172,74,0.1); border-color: rgba(240,172,74,0.2); color: var(--gold);"><Icone nome="raio" :tamanho="20" /></div>
           <div>
             <div class="premium-title">Desafio Semanal</div>
@@ -212,7 +212,7 @@
           </div>
           <span class="premium-arrow">→</span>
         </router-link>
-        <router-link to="/mentor.html" class="premium-card" id="premMentor">
+        <router-link :to="{ path: '/mentor.html', query: { curso: CURSO } }" class="premium-card" id="premMentor">
           <div class="premium-icon" style="background: rgba(77,208,188,0.1); border-color: rgba(77,208,188,0.2); color: var(--cyan);"><Icone nome="formatura" :tamanho="20" /></div>
           <div>
             <div class="premium-title">Mentor IA</div>
@@ -312,8 +312,7 @@ const {
   carregarPreferencias,
   toggleTema: _toggleTema,
   toggleAltoContraste: _toggleAltoContraste,
-  toggleReduzirMovimento: _toggleReduzirMovimento,
-  limparClasses
+  toggleReduzirMovimento: _toggleReduzirMovimento
 } = useAccessibility({ tema: 'sena_tema', altoContraste: 'sena_alto_contraste', reduzirMovimento: 'sena_reduzir_movimento' })
 
 // Espelho reativo das classes do <body>, só para alimentar aria-pressed: um
@@ -1112,7 +1111,8 @@ onUnmounted(() => {
   montado = false
   document.getElementById('modulesContainer')?.removeEventListener('click', onModulesClick)
   window.removeEventListener('storage', onStorageEvent)
-  limparClasses()
+  // Sem limpar as classes de tema aqui: a preferência é do aluno e precisa
+  // continuar valendo na próxima tela. Ver App.vue e useAccessibility.js.
 })
 </script>
 

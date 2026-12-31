@@ -83,6 +83,9 @@ async function carregarDesafio() {
   erro.value = false
   try {
     const data = await callApi({ action: 'desafio_semanal', curso: cursoAtivo.value })
+    // Erro do backend não é desafio vazio: sem perfil e curso válidos, o
+    // botão de aceitar montaria uma URL quebrada para o simulador.
+    if (!data || data.erro || !data.perfil) throw new Error('desafio indisponível')
     desafio.value = data
   } catch (e) {
     erro.value = true
@@ -93,9 +96,11 @@ async function carregarDesafio() {
 
 const urlAceitar = computed(() => {
   if (!desafio.value) return '#'
-  const email = localStorage.getItem('sena_email') || ''
-  return '/index.html?email=' + encodeURIComponent(email) +
-    '&curso=' + encodeURIComponent(desafio.value.curso) +
+  // Sem e-mail na URL: o simulador não usa esse parâmetro, a identidade vai
+  // pelo token guardado. O perfil também não vai na URL, para o aluno não
+  // trocar o paciente da semana editando o link. O simulador busca o perfil
+  // oficial de novo ao abrir com desafio=semanal.
+  return '/index.html?curso=' + encodeURIComponent(desafio.value.curso || cursoAtivo.value) +
     '&aula=Aula_1&desafio=semanal'
 })
 
