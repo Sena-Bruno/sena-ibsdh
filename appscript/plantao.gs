@@ -226,11 +226,11 @@ function salvarCasoPlantao(email, curso, idPlantao, numero, perfil, nota, tempoS
 
   sheet.appendRow([
     new Date().toISOString(),
-    email,
-    curso,
-    idPlantao,
+    neutralizarFormula(email),
+    neutralizarFormula(curso),
+    neutralizarFormula(idPlantao),
     numero,
-    perfil,
+    neutralizarFormula(perfil),
     nota === null || nota === undefined ? '' : nota,
     tempoSeg,
     expirou ? 'SIM' : 'NAO',
