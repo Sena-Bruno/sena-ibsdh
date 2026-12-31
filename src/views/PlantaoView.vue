@@ -377,7 +377,7 @@ async function iniciarPlantao() {
   }
   carregando.value = true
   try {
-    const data = await callApi({ action: 'plantao_gerar', curso: cursoAtual() })
+    const data = await callApi({ action: 'plantao_gerar', token: getToken(), curso: cursoAtual() })
     if (data.erro || !data.casos || !data.casos.length) {
       throw new Error(data.mensagem || 'Não foi possível montar o plantão.')
     }
@@ -390,6 +390,15 @@ async function iniciarPlantao() {
     iniciarCronometro(data.segundos_por_caso || SEGUNDOS)
     nextTick(() => respostaRef.value && respostaRef.value.focus())
   } catch (e) {
+    if (pareceErroDeSessao(e && e.message)) {
+      // Sessão venceu antes de montar o turno: pede login e retoma o
+      // início sozinho depois, pelo mesmo caminho do inicioPendente.
+      limparSessao()
+      inicioPendente.value = true
+      logado.value = false
+      erro.value = 'Sua sessão expirou. Faça login novamente para iniciar o plantão.'
+      return
+    }
     // A causa real vem do backend; escondê-la só dificulta o diagnóstico.
     erro.value = 'Não foi possível iniciar o plantão. Tente novamente.'
     erroDetalhe.value = e && e.message ? String(e.message) : ''

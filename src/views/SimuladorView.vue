@@ -566,7 +566,7 @@ async function carregarDesafioSemanal() {
   initBtn.disabled = true
   initBtn.textContent = 'Carregando o desafio da semana...'
   try {
-    const data = await callApi({ action: 'desafio_semanal', curso: SYSTEM.protocol })
+    const data = await callApi({ action: 'desafio_semanal', token: getToken(), curso: SYSTEM.protocol })
     if (!data || data.erro || !data.perfil) throw new Error('desafio indisponível')
     perfilSemanal = {
       nome: data.perfil,
@@ -1275,6 +1275,7 @@ async function enviarMensagemChat() {
   try {
     const data = await callApi({
       action: 'conversar',
+      token: getToken(),
       perfil: activeProfile.name,
       historico: chatHistorico.slice(-10),
       curso: SYSTEM.protocol,
@@ -1285,6 +1286,7 @@ async function enviarMensagemChat() {
 
     if (data.erro) {
       adicionarMensagemChat('sistema', data.mensagem || 'Erro ao processar.')
+      if (pareceErroDeSessao(data.mensagem)) pedirRelogin()
       return
     }
 
@@ -1347,14 +1349,21 @@ async function carregarReplay() {
   body.innerHTML = '<div class="replay-loading">Gerando análise...</div>'
   try {
     const data = await callApi({
-      action: 'replay', resposta: resposta,
+      action: 'replay', token: getToken(), resposta: resposta,
       fortes: document.getElementById('positiveAnalysis').textContent,
       atencao: document.getElementById('negativeAnalysis').textContent,
       prescricao: document.getElementById('prescriptionAnalysis').textContent,
       perfil: activeProfile ? activeProfile.name : '',
       curso: SYSTEM.protocol, aula: SYSTEM.module
       }, { timeoutMs: TIMEOUT_IA_MS })
-    if (data.erro) { body.innerHTML = '<div class="replay-loading">Não foi possível gerar o replay.</div>'; return }
+    if (data.erro) {
+      body.innerHTML = '<div class="replay-loading">' +
+        (pareceErroDeSessao(data.mensagem)
+          ? 'Sua sessão expirou. Faça login novamente para gerar o replay.'
+          : 'Não foi possível gerar o replay.') + '</div>'
+      if (pareceErroDeSessao(data.mensagem)) pedirRelogin()
+      return
+    }
     renderReplay(data, body)
   } catch (err) { body.innerHTML = '<div class="replay-loading">Erro ao gerar replay.</div>' }
 }
@@ -1495,8 +1504,16 @@ async function gerarDesafio(nivel) {
   document.getElementById('desafioBtn').disabled = true
   document.getElementById('desafioBtn').textContent = 'Gerando...'
   try {
-    const data = await callApi({ action: 'gerar_desafio', curso: SYSTEM.protocol, aula: SYSTEM.module, nivel: nivel }, { timeoutMs: TIMEOUT_IA_MS })
-    if (data.erro) { showAlert('Erro ao gerar desafio.'); return }
+    const data = await callApi({ action: 'gerar_desafio', token: getToken(), curso: SYSTEM.protocol, aula: SYSTEM.module, nivel: nivel }, { timeoutMs: TIMEOUT_IA_MS })
+    if (data.erro) {
+      if (pareceErroDeSessao(data.mensagem)) {
+        showAlert('Sua sessão expirou. Faça login novamente para gerar o desafio.')
+        pedirRelogin()
+      } else {
+        showAlert(data.mensagem || 'Erro ao gerar desafio.')
+      }
+      return
+    }
     modoDesafio = true; notaMinimaDesafio = data.nota_minima_desafio || 8; perfilDesafio = data
     activeProfile = {
       name: data.perfis_base ? data.perfis_base[0] : 'Ansioso',

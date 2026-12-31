@@ -49,6 +49,7 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { callApi } from '../composables/useApi'
+import { getToken } from '../composables/useAuth'
 
 const route = useRoute()
 
@@ -82,7 +83,7 @@ async function carregarDesafio() {
   carregando.value = true
   erro.value = false
   try {
-    const data = await callApi({ action: 'desafio_semanal', curso: cursoAtivo.value })
+    const data = await callApi({ action: 'desafio_semanal', token: getToken(), curso: cursoAtivo.value })
     // Erro do backend não é desafio vazio: sem perfil e curso válidos, o
     // botão de aceitar montaria uma URL quebrada para o simulador.
     if (!data || data.erro || !data.perfil) throw new Error('desafio indisponível')
